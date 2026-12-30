@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Room Kitty</title>
+<style>
+:root{--bg:#eef4f1;--card:#fff;--ink:#14302a;--line:#cfded8;--go:#0f6b55;--on:#fff;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1a17;--card:#172824;--ink:#e6f2ee;--line:#2c433d;--go:#5fd0ad;--on:#082019;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0 auto;max-width:30rem;padding:1rem;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.8rem;margin-top:.8rem}
+input,select,button{font:inherit;width:100%;margin-top:.4rem;padding:.6rem;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{background:var(--go);color:var(--on);border:0;font-weight:600}
+.row{display:flex;justify-content:space-between;align-items:center;gap:.6rem;border-bottom:1px solid var(--line);padding:.4rem 0;overflow-wrap:anywhere}
+.row button{width:auto;margin:0;padding:.3rem .6rem}[hidden]{display:none}
+</style></head><body>
+<h1>Room Kitty</h1><p id="msg" role="status"></p>
+<section id="auth" hidden>
+<input id="email" type="email" placeholder="Email"><input id="pass" type="password" placeholder="Password (8+ characters)" minlength="8">
+<button id="login">Log in</button><button id="signup">Sign up</button></section>
+<div id="home" hidden>
+<select id="rooms" aria-label="Your rooms"></select>
+<div id="room">
+<label>Month<input id="month" type="month"></label>
+<section id="sum"></section>
+<section><b>Add spending</b>
+<input id="amt" type="number" min="0" step="0.01" placeholder="Amount (₹)"><input id="note" maxlength="80" placeholder="What did you buy?">
+<select id="cat"><option>Rent</option><option selected>Grocery</option><option>Food</option><option>Bills</option><option>Other</option></select>
+<select id="who" aria-label="Who paid"></select><input id="date" type="date" aria-label="Date"><button id="add">Add</button></section>
+<section id="settle"></section><section id="list"></section>
+<section><b>Room settings</b><p>Invite code: <b id="code"></b></p>
+<label>Food money per person<input id="food" type="number" min="0"></label><label>Rent per person<input id="rent" type="number" min="0"></label><button id="save">Save</button></section>
+</div>
+<section><b>Create or join a room</b><input id="me" maxlength="30" placeholder="Your name">
+<input id="rname" maxlength="40" placeholder="New room name"><button id="create">Create room</button>
+<input id="invite" placeholder="Invite code"><button id="join">Join room</button></section>
+<button id="out">Log out</button><button id="gone">Delete my account and entries</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db=supabase.createClient('https://gnjtzmuprjchybjkqtsi.supabase.co','sb_publishable_xuKR55oURhs_5Y8xAjCKMg_fHHO20bU');
+const $=id=>document.getElementById(id),say=t=>$('msg').textContent=t;
+const rs=p=>'₹'+(p/100).toLocaleString('en-IN');
+const now=new Date(),today=new Date(now-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+$('month').value=today.slice(0,7);$('date').value=today;
+let user,rooms=[],room,members=[],items=[];
+async function ok(q){const{data,error}=await q;if(error){say(error.message);throw error}return data}
+function row(text,label,fn){const d=document.createElement('div');d.className='row';const s=document.createElement('span');s.textContent=text;d.append(s);
+if(label){const b=document.createElement('button');b.textContent=label;b.onclick=()=>{if(b.textContent===label){b.textContent='Tap again';return}b.disabled=true;fn()};d.append(b)}return d}
+function options(el,list){el.replaceChildren(...list.map(([v,t])=>new Option(t,v)))}
+async function load(pick){
+rooms=await ok(db.from('rooms').select('*').order('name'));
+room=rooms.find(r=>r.id===(pick||$('rooms').value))||rooms[0];
+$('room').hidden=$('rooms').hidden=!room;if(!room)return;
+options($('rooms'),rooms.map(r=>[r.id,r.name]));$('rooms').value=room.id;
+members=await ok(db.from('members').select('*').eq('room_id',room.id));
+options($('who'),members.map(m=>[m.user_id,m.name+' paid']));$('who').value=user.id;
+$('code').textContent=room.code;$('food').value=room.food;$('rent').value=room.rent;
+await entries()}
+async function entries(){
+const m=$('month').value,[y,n]=m.split('-').map(Number),id=room.id;
+const data=await ok(db.from('expenses').select('*').eq('room_id',id).gte('spent_on',m+'-01').lte('spent_on',m+'-'+new Date(y,n,0).getDate()).order('spent_on',{ascending:false}));
+if(id!==room.id||m!==$('month').value)return;items=data;draw()}
+function draw(){
+const name=Object.fromEntries(members.map(m=>[m.user_id,m.name])),bal={},N=members.length;members.forEach(m=>bal[m.user_id]=0);
+let total=0,food=0,rent=0;
+for(const x of items){const p=Math.round(x.amount*100);
+if(x.to_user){bal[x.paid_by]+=p;bal[x.to_user]-=p;continue}
+total+=p;bal[x.paid_by]+=p;if(x.cat==='Rent')rent+=p;if(x.cat==='Food'||x.cat==='Grocery')food+=p}
+members.forEach(m=>bal[m.user_id]-=total/N);
+const over=food-room.food*N*100;
+$('sum').replaceChildren(row('Total spent: '+rs(total)),row(over>0?'Food extra: '+rs(over)+' ('+rs(Math.round(over/N))+' each)':'Food money left: '+rs(-over)),row('Rent entered: '+rs(rent)+' of '+rs(room.rent*N*100)));
+const out=[row('Who pays whom (split equally)')];
+for(let i=0;i<N;i++){const ids=Object.keys(bal).sort((a,b)=>bal[a]-bal[b]),lo=ids[0],hi=ids[N-1],p=Math.round(Math.min(-bal[lo],bal[hi]));if(!(p>=100))break;bal[lo]+=p;bal[hi]-=p;
+const date=today.startsWith($('month').value)?today:$('month').value+'-01';
+out.push(row(name[lo]+' gives '+name[hi]+' '+rs(p),'Mark paid',()=>add({paid_by:lo,to_user:hi,amount:p/100,cat:'Payment',spent_on:date})))}
+if(out.length===1)out.push(row('All settled'));
+$('settle').replaceChildren(...out);
+$('list').replaceChildren(row('Entries'),...items.map(x=>row(x.spent_on+' · '+(x.to_user?name[x.paid_by]+' paid '+name[x.to_user]:(x.note||x.cat)+' · '+name[x.paid_by])+' · '+rs(x.amount*100),x.added_by===user.id&&'Delete',async()=>{await ok(db.from('expenses').delete().eq('id',x.id));entries()})))}
+async function add(x){await ok(db.from('expenses').insert({...x,room_id:room.id}));say('Saved.');await entries()}
+$('add').onclick=async()=>{const amount=+$('amt').value;if(!(amount>0)||!$('date').value)return say('Enter an amount and date.');
+$('add').disabled=true;try{await add({paid_by:$('who').value,amount,cat:$('cat').value,note:$('note').value.trim(),spent_on:$('date').value});$('amt').value=$('note').value=''}finally{$('add').disabled=false}};
+$('rooms').onchange=()=>load();$('month').onchange=()=>entries();
+$('save').onclick=async()=>{await ok(db.from('rooms').update({food:+$('food').value,rent:+$('rent').value}).eq('id',room.id));say('Saved.');load()};
+async function enter(fn,args){if(!args.my_name||Object.values(args).some(v=>!v))return say('Fill your name and the box above the button.');load(await ok(db.rpc(fn,args)))}
+$('create').onclick=()=>enter('create_room',{room_name:$('rname').value.trim(),my_name:$('me').value.trim()});
+$('join').onclick=()=>enter('join_room',{invite:$('invite').value.trim(),my_name:$('me').value.trim()});
+const creds=()=>({email:$('email').value.trim(),password:$('pass').value});
+$('login').onclick=()=>ok(db.auth.signInWithPassword(creds()));
+$('signup').onclick=async()=>{const d=await ok(db.auth.signUp({...creds(),options:{emailRedirectTo:location.href}}));if(!d.session)say('Check your email to confirm, then log in.')};
+$('out').onclick=async()=>{await db.auth.signOut();location.reload()};
+$('gone').onclick=async()=>{const b=$('gone');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to delete for ever';return}await ok(db.rpc('delete_me'));await db.auth.signOut({scope:'local'});location.reload()};
+db.auth.onAuthStateChange((e,s)=>{const id=s?.user?.id;$('auth').hidden=!!id;$('home').hidden=!id;if(id&&id!==user?.id){user=s.user;say('');setTimeout(load)}});
+</script></body></html>
